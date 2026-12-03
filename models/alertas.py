@@ -74,7 +74,7 @@ class Alertas(Crud_base):
             FROM produto p
             INNER JOIN estoque e
                 ON e.produto_produto_id = p.produto_id
-            WHERE e.estoque_quantidade < 10 and e.estoque_quantidade >= 1
+            WHERE e.estoque_quantidade < 20 and e.estoque_quantidade >= 1
             """
             cursor.execute(sql)
             baixo_estoque = cursor.fetchall()
@@ -85,6 +85,33 @@ class Alertas(Crud_base):
             conexao.commit()
 
             return baixo_estoque #retorna os q estão abaixo de estoque
+        finally: #fechamento de cursor e conexão
+            cursor.close()
+            conexao.close()
+
+    @staticmethod    
+    def contar_sem_estoque():
+        conexao = Database.connect() #abre conexão com o banco
+        cursor = conexao.cursor(dictionary=True) #linhas voltam como dicionário
+        try:#busca produtos com estoque entre 1 e 9 unidades
+            sql = """
+            SELECT 
+                p.produto_id, p.produto_nome, p.produto_categoria,
+                e.estoque_quantidade
+            FROM produto p
+            INNER JOIN estoque e
+                ON e.produto_produto_id = p.produto_id
+            WHERE e.estoque_quantidade < 1
+            """
+            cursor.execute(sql)
+            sem_estoque = cursor.fetchall()
+
+            for item in sem_estoque:
+                descricao = f"Sem estoque: {item['produto_nome']} ({item['estoque_quantidade']} unidades restantes)"
+                Alertas.registrar_notificacao(cursor, descricao)
+            conexao.commit()
+
+            return sem_estoque #retorna os q estão abaixo de estoque
         finally: #fechamento de cursor e conexão
             cursor.close()
             conexao.close()
@@ -183,4 +210,67 @@ class Alertas(Crud_base):
         finally: #fechamento de cursor e conexão
             cursor.close()
             conexao.close()
-    
+
+        # Limites dos alertas dos sensores (ajuste conforme o ambiente)
+    LIMITES_SENSORES = {
+        "temperatura_min": 10,   # °C
+        "temperatura_max": 21,   # °C
+        "umidade_min": 50,   # %
+        "luminosidade_max": 80,  # valor bruto do LDR
+    }
+
+    @staticmethod
+    def verificar_sensores():
+        conexao = Database.connect()
+        cursor = conexao.cursor(dictionary=True)
+        try:
+            # última leitura de cada sensor
+            sql = """
+            SELECT
+                s.sensor_n_serie, s.sensor_modelo,
+                d.dados_sensor_temperatura,
+                d.dados_sensor_umidade,
+                d.dados_sensor_luminosidade
+            FROM dados_sensor d
+            INNER JOIN sensor s
+                ON s.sensor_id = d.sensor_sensor_id
+            WHERE d.dados_sensor_id IN (
+                SELECT MAX(dados_sensor_id)
+                FROM dados_sensor
+                GROUP BY sensor_sensor_id
+            )
+            """
+            cursor.execute(sql)
+            leituras = cursor.fetchall()
+
+            limite = Alertas.LIMITES_SENSORES
+            alertas = []
+
+            for l in leituras:
+                n_serie = l["sensor_n_serie"]
+                temperatura = l["dados_sensor_temperatura"]
+                umidade = l["dados_sensor_umidade"]
+                luminosidade = l["dados_sensor_luminosidade"]
+
+                if temperatura is not None:
+                    temperatura = float(temperatura)
+                    if temperatura < limite["temperatura_min"]:
+                        alertas.append(f"Temperatura baixa no sensor {n_serie} (abaixo de {limite['temperatura_min']}°C)")
+                    elif temperatura > limite["temperatura_max"]:
+                        alertas.append(f"Temperatura alta no sensor {n_serie} (acima de {limite['temperatura_max']}°C)")
+
+                if umidade is not None:
+                    umidade = float(umidade)
+                    if umidade < limite["umidade_min"]:
+                        alertas.append(f"Umidade baixa no sensor {n_serie} (abaixo de {limite['umidade_min']}%)")
+
+                if luminosidade is not None and float(luminosidade) > limite["luminosidade_max"]:
+                    alertas.append(f"Luminosidade alta no sensor {n_serie} (acima de {limite['luminosidade_max']}%)")
+            for descricao in alertas:
+                Alertas.registrar_notificacao(cursor,descricao)
+            
+            conexao.commit()
+            return alertas 
+        finally:
+            cursor.close()
+            conexao.close()

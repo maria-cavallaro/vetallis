@@ -28,7 +28,8 @@ class GerenciamentoPerfil(Crud_base):
             Manipular.validar_email(self.usuario_email, "email", secret_key),# verifica a avaliação externa do email
             Manipular.validar_min_caracter(self.usuario_nome, "nome"),# verifica se os dados estão aceitando menos que 3 caracteres
             Manipular.validar_letra(self.usuario_nome, "nome"),# verifica se os dados estão aceitando numeros
-            Manipular.validar_not_caracter(self.usuario_nome, "nome") # verifica se os dados estão aceitando caractere especial
+            Manipular.validar_not_caracter(self.usuario_nome, "nome"), # verifica se os dados estão aceitando caractere especial
+            Manipular.validar_max_letra(self.usuario_nome, "nome"), #campo não pode ter um valor alto de caracteres
         ]
 
         return [ erro for erro in erros if erro] # Retorna  os erros 
@@ -53,7 +54,10 @@ class GerenciamentoPerfil(Crud_base):
         if not usuario: # verifica se foi encontrado
             raise ValueError("Usuario não encontrado.") # retorna se tiver erro
 
-           
+        if self.imagem_blob is None:
+            self.usuario_imagem = usuario.get("usuario_imagem")
+            self.imagem_tipo = usuario.get("imagem_tipo")
+            self.imagem_blob = usuario.get("imagem_blob")
         self.atualizar(id) # chama o método de atualizar do Crud_base
         return "Usuario atualizado com sucesso!" # retorna se os dados foram atualizados
 

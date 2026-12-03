@@ -2,6 +2,7 @@
 #from crypt import methods
 from flask import Flask, render_template, request, redirect, url_for, flash,  session, jsonify, current_app
 from models.produto import Produto
+from models.dados_sensor import Dados_sensor
 from models.sensor import Sensor
 from models.usuario import Usuario
 from models.lista_compra import Lista_compra
@@ -45,6 +46,7 @@ def to_float(value, default=0.0):
         return float(value)
     except (TypeError, ValueError):
         return default
+
     
 
 # ====== Função de pega os dados do formulário de cadastro de animal do Front End ====== #
@@ -93,6 +95,7 @@ def get_produto_form():
         "produto_nome": request.form.get("nome", "").strip(),
         "produto_descricao": request.form.get("descricao", "").strip(),
         "produto_categoria": request.form.get("categoria", "").strip(),
+        "produto_rfid_uid": Produto.normalizar_rfid_uid(request.form.get("rfid_uid", "")), # tag RFID (None se vazio)
         "usuario_usuario_id": session["usuario_id"],
         "produto_imagem": produto_imagem,  
         "imagem_tipo": imagem_tipo,
@@ -206,7 +209,7 @@ def get_fornecedor_form():
         "nome": request.form.get("fornecedor_nome", "").strip(),
         "cnpj": (request.form.get("fornecedor_cnpj", "")).replace(".","").replace("-","").replace("/","").replace(" ",""),
         "endereco":(request.form.get("fornecedor_endereco")),
-        "pedido_minimo": to_float( request.form.get("fornecedor_pedido_minimo")),
+        "pedido_minimo": request.form.get("fornecedor_pedido_minimo", "").strip(),
         "tipo_produtos": request.form.get("fornecedor_tipo_produtos", "").strip(),
     }
 
@@ -215,7 +218,7 @@ def get_fornecedor_form():
 def get_lista_compra_form():
     return {
         "lista_compra_nome": request.form.get("nome_produto", "").strip(),
-        "lista_compra_quantidade": to_int(request.form.get("quantidade")),
+        "lista_compra_quantidade": request.form.get("quantidade", "").strip(),
         "lista_compra_valor": to_float(request.form.get("custo_compra")),
         "lista_compra_status": request.form.get("status", "Pendente").strip(),
  
@@ -251,7 +254,34 @@ def get_gerenciar_perfil_form():
 def get_pesquisa_item_form():
     return request.args.get("pesquisa", "").strip()
 
+ROTAS_PUBLICAS = {
+    "index", "novo_login", "salvar_login", "logout", "static",
+    "contato_enviar", "pegar_email", "pegar_email_salvar",
+    "verifi_codigo", "atualizar_senha",
+}
 
+@app.before_request
+def exigir_login():
+    # 1. Rotas públicas passam direto
+    if request.endpoint is None or request.endpoint in ROTAS_PUBLICAS:
+        return
+
+    # 2. Não está logado
+    usuario_id = session.get("usuario_id")
+    if not usuario_id:
+        if request.path.startswith("/api/"):
+            return jsonify(erro="não autenticado"), 401
+        return redirect(url_for("novo_login"))
+
+    # 3. Está logado, mas o usuário ainda existe no banco?
+    if not Usuario.buscar_usuario_por_id(usuario_id):
+        session.clear()
+        if request.path.startswith("/api/"):
+            return jsonify(erro="não autenticado"), 401
+        return redirect(url_for("novo_login"))
+
+
+# ========= DEFINIÇÃO DAS ROTASE ENDPOINTS ========= #
 # ========= DEFINIÇÃO DAS ROTASE ENDPOINTS ========= #
 # ====== Rota inicial que leva á landingpage====== #
 @app.route("/")
@@ -284,6 +314,7 @@ def inicial():
         Alertas.contar_vencidos()
         Alertas.contar_data_relativa()
         Alertas.limpar_notificacoes_antigas()
+        Alertas.contar_sem_estoque()
     except Exception as e:
         print(f"Erro ao verificar notificações: {e}")
     try:
@@ -314,7 +345,7 @@ def inicial():
         return redirect('/login')
 
     except ValueError as e:
-        flash(e, "danger")
+        flash(str(e), "danger")
         return render_template("tela_inicial.html")
 
 
@@ -323,15 +354,21 @@ def inicial():
 def contato_enviar():
     dados = get_contato_form()
     novo_contato = Contato(**dados)
+    erros = novo_contato.validar_contato(app.secret_key)
 
     try:
+        if erros:
+            for erro in erros:
+                flash(erro, "danger")
+            return redirect(url_for("index"))
+
         novo_contato.enviar_email(dados)
-        flash("Mensagem enviada com sucesso", "success")
-        return redirect(url_for("index"))
+        flash("Email enviado.", "success")
+        return redirect(url_for("index") )
+
     except Exception as e:
         flash(f"Erro ao enviar mensagem: {e}", "danger")
-        return redirect(url_for('home'))
-
+        return redirect(url_for("index"))
 
 # ====== ENDPOINTS PARA CADASTRO DE PRODUTOS ====== #
 # ===== Rotas para a tela de produtos cadastrados ====== #
@@ -346,7 +383,7 @@ def produtos():
 
         return render_template("produtos_cadastrados.html", produtos=produtos)
     except ValueError as e:
-        flash(e, "danger")
+        flash(str(e), "danger")
         return render_template("produtos_cadastrados.html", produtos=[])
 
 
@@ -366,6 +403,11 @@ def salvar_produto():
     if erros:
         for erro in erros:
             flash(erro, "danger")
+        return render_template("cadastro_produto.html", produto=dados)
+    # Verifica se a tag RFID já está ligada a outro produto
+    produto_com_tag = Produto.rfid_em_uso(dados["produto_rfid_uid"])
+    if produto_com_tag:
+        flash(f"Esta tag RFID já está vinculada ao produto {produto_com_tag}.", "danger")
         return render_template("cadastro_produto.html", produto=dados)
     # Try para gravar o produto dentro do estoque
     try:
@@ -393,7 +435,7 @@ def editar_produto(produto_id):
             return redirect(url_for('produtos'))
         return render_template("editar_produtos.html", produto=produto, produto_id=produto_id)
     except ValueError as e :
-        flash(e, "danger")
+        flash(str(e), "danger")
         return redirect(url_for('produtos'))
 
 
@@ -404,31 +446,37 @@ def atualizar_produto(produto_id):
     produto = Produto(**dados)
     erros = produto.validar_produto()
 
-    # Validando dados editados do produto antes de executar
     if erros:
         for erro in erros:
             flash(erro, "danger")
-        produto_dict = Produto.buscar_por_id(produto_id)
-        return render_template("editar_produtos.html", produto=produto_dict)
+        produto_dict = Produto.buscar_produto_id(produto_id)
+        return render_template("editar_produtos.html", produto=produto_dict, produto_id=produto_id)
 
-    # Testando a existência do produto e se existir seus dados são editados
+    # Verifica se a tag RFID já está ligada a outro produto (ignora o próprio produto)
+    produto_com_tag = Produto.rfid_em_uso(dados["produto_rfid_uid"], produto_id)
+    if produto_com_tag:
+        flash(f"Esta tag RFID já está vinculada ao produto {produto_com_tag}.", "danger")
+        produto_dict = Produto.buscar_produto_id(produto_id)
+        return render_template("editar_produtos.html", produto=produto_dict, produto_id=produto_id)
+
     try:
         produto_existente = Produto.buscar_por_id(produto_id)
-        
+
         if not produto_existente:
             flash("Produto não encontrado.", "danger")
             return redirect(url_for('produtos'))
 
         produto.atualizar_produto(produto_id)
         flash("Produto atualizado com sucesso.", "success")
-        
-        produto_atualizado = Produto.buscar_por_id(produto_id)
-        return render_template("editar_produtos.html", produto=produto_atualizado)
+
+        # buscar_produto_id monta o imagem_base64
+        produto_atualizado = Produto.buscar_produto_id(produto_id)
+        return render_template("editar_produtos.html", produto=produto_atualizado, produto_id=produto_id)
 
     except Exception as e:
-        produto_dict = Produto.buscar_por_id(produto_id)
+        produto_dict = Produto.buscar_produto_id(produto_id)
         flash(f"Erro ao atualizar produto: {e}", "danger")
-        return render_template("editar_produtos.html", produto=produto_dict)
+        return render_template("editar_produtos.html", produto=produto_dict, produto_id=produto_id)
 
 
 # ====== Deletando produtos ====== #
@@ -459,7 +507,7 @@ def informacao_produto_ver(produto_id):
         
         return render_template("informacao_produto.html", produto=produto)
     except ValueError as e:
-        flash(e, "danger")
+        flash(str(e), "danger")
         return  redirect(url_for("produtos"))
 
 
@@ -509,7 +557,7 @@ def buscar_usuario(id):
             return redirect(url_for("usuario"))
         return render_template("cadastro_usuario.html", usuario=usuario)
     except ValueError as e:
-        flash(e, "danger")
+        flash(str(e), "danger")
         return render_template("cadastro_usuario.html")
 
 
@@ -569,7 +617,7 @@ def funcionarios():
 
         return render_template("funcionarios_cadastrados.html", funcionario=funcionarios)
     except ValueError as e:
-        flash(e, "danger")
+        flash(str(e), "danger")
         return render_template("funcionarios_cadastrados.html", funcionario=[])
 
 
@@ -582,7 +630,7 @@ def sensor():
         
         return render_template("sensores_cadastrados.html", sensores=sensores)
     except ValueError as e:
-        flash(e, "danger")
+        flash(str(e), "danger")
         return render_template("sensores_cadastrados.html")
 
 
@@ -629,7 +677,7 @@ def informacao_sensor(sensor_id):
 
         return render_template("informacao_sensor.html", sensor=sensor)
     except ValueError as e :
-        flash(e, "danger")
+        flash(str(e), "danger")
         return render_template("sensores_cadastrados.html")
 
 
@@ -648,7 +696,7 @@ def editar_sensor(sensor_id):
             sensor["imagem_base64"] = ""
         return render_template("editar_sensores.html", sensor=sensor)
     except ValueError as e:
-        flash(e, "danger")
+        flash(str(e), "danger")
         return render_template("sensores_cadastrados.html")
 
 
@@ -710,7 +758,7 @@ def novo_lista_compra():
         produtos = Produto.buscar_todo_produto()
         return render_template("adiciona_itens_lista_compra.html", lista_compra=None, produtos=produtos)
     except ValueError as e:
-        flash(e, "danger")
+        flash(str(e), "danger")
         return render_template("lista_compra.html")
 
 
@@ -737,7 +785,7 @@ def salvar_lista_compra():
 
 # Rota para executar a atualização da lista de compra
 @app.route("/listar_compra/atualizar/<int:lista_compra_id>", methods=["POST"])
-def atualizar_lista_compra(id):
+def atualizar_lista_compra(lista_compra_id):
     dados = get_lista_compra_form()
     lista_compra = Lista_compra(**dados)
     erros = lista_compra.validar_lista_compra()
@@ -745,21 +793,20 @@ def atualizar_lista_compra(id):
     if erros:
         for erro in erros:
             flash(erro, "danger")
-        dados["id"] = id
+        dados["id"] = lista_compra_id
         return render_template("lista_compra.html", lista=dados)
 
     try:
-        if not Sensor.buscar_sensor(id):
-            flash("Produto não encontrado.", "danger")
+        if not Lista_compra().buscar_lista_compra_id(lista_compra_id):
+            flash("Item não encontrado.", "danger")
             return redirect(url_for("lista_compra"))
 
-        lista_compra.atualizar_lista_compra(id)
-        flash("Produtro atualizado com sucesso.", "success")
-        return redirect(url_for("lista_compra")), 200
+        lista_compra.atualizar_lista_compra(lista_compra_id)
+        flash("Item atualizado com sucesso.", "success")
+        return redirect(url_for("lista_compra"))
     except Exception as e:
-        dados["id"] = id
-        flash(f"Erro ao atualizar Produto: {e}", "danger")
-        return render_template("lista_compra.html", lista=dados)   
+        flash(f"Erro ao atualizar item: {e}", "danger")
+        return redirect(url_for("lista_compra"))  
 
 
 # ====== Excluindo itens da lista de compra ======#
@@ -768,7 +815,7 @@ def excluir_lista_compra(lista_compra_id):
     try:
         lista_compra = Lista_compra()
         lista_compra.deletar_lista_compra(lista_compra_id)
-        flash("Lista de compra excluíds com sucesso.", "success")
+        flash("Lista de compra excluída com sucesso.", "success")
     except ValueError as e:
         flash(str(e), "erro")
     except Exception as e:
@@ -890,8 +937,8 @@ def salvar_animal():
 
 # ======== Rota para renderizar a tela de animais cadastrados e se não houver renderiza a tela para cadastrar um animal ====== #
 @app.route("/animal/buscar/<int:animal_id>", methods=["GET"])
-def buscar_animal(id):
-    animal = Animal.buscar_animal_por_id(id)
+def buscar_animal(animal_id):
+    animal = Animal.buscar_animal_por_id(animal_id)
     if not animal:
         flash("Animal não encontrado.", "erro")
         return redirect(url_for("animal"))
@@ -902,6 +949,11 @@ def buscar_animal(id):
 @app.route("/animal/excluir/<int:animal_id>", methods=["GET", "POST"])
 def excluir_animal(animal_id):
     try:
+        
+        relacao = Animal.has_related_records(animal_id)
+        if relacao:
+            flash("O animal possui relação com outras tabelas, não é possível excluí-lo", "danger")
+            return redirect(url_for("animal"))
         Animal.deletar_animal(animal_id)
         flash("Animal excluído com sucesso.", "success")
     except ValueError as e:
@@ -923,7 +975,7 @@ def informacao_animal(animal_id):
         
         return render_template("informacao_animal.html", animal=animal)
     except ValueError as e:
-        flash(e, "danger")
+        flash(str(e), "danger")
         return  redirect(url_for("produtos"))
 
 
@@ -996,10 +1048,10 @@ def editar_fornecedor(fornecedor_id):
         fornecedor = Fornecedor.buscar_por_id(fornecedor_id)
         if not fornecedor:
             flash("Fornecedor não encontrado.", "danger")
-            return redirect(url_for("novo_fornecedor"))
+            return redirect(url_for("fornecedor_novo"))
         return render_template("editar_fornecedor.html", fornecedor=fornecedor)
     except ValueError as e:
-        flash(e, "danger")
+        flash(str(e), "danger")
         return render_template("fornecedor_cadastrado.html")  
 
 
@@ -1044,8 +1096,9 @@ def atualizar_fornecedor(fornecedor_id):
 
 # Renderizando a tela para editar o pedido de saída #
 @app.route("/pedido/editar/<int:pedido_id>", methods=["GET", "POST"])
-def editar_pedido(pedido_id):
+def informacao_pedido(pedido_id):
     try:
+        
         pedido = Pedido_entrada.buscar_por_id(pedido_id)
         if not pedido:
             flash("Pedido não encontrado.", "danger")
@@ -1059,94 +1112,34 @@ def editar_pedido(pedido_id):
                                 produtos=produtos, itens=itens,
                                 tipo_pedido="entrada", pedido_id=pedido_id)
     except ValueError as e:
-        flash(e, "danger")
+        flash(str(e), "danger")
         return render_template("pedidos_cadastrado.html")
 
 
 # Rota que vai executar a edição dos dados do pedido de entrada #
 @app.route("/pedido/entrada/atualizar/<int:pedido_id>", methods=["GET", "POST"])
-def atualizar_pedido_entrada(pedido_id):
+def informacao_entrada(pedido_id):
     # Testando a busca dos pedidos de entrada, senao mostra a tela de pedidos cadastrados #
     try:
         dados_pedido = Pedido_entrada.buscar_por_id(pedido_id)
         if not dados_pedido:
             flash("Pedido não encontrado.", "danger")
             return redirect(url_for("pedido"))
+    
+
+        forncedor = Fornecedor.buscar_tudo(order_by="fornecedor_nome")
+        produtos = Produto.buscar_tudo(order_by="produto_nome")
+        itens = Item_pedido_entrada.buscar_por_pedido_entrada(pedido_id)
+
+
+        return render_template(
+            "editar_pedido.html", pedido=dados_pedido, pedido_id=pedido_id,
+            produtos=produtos, itens=itens,
+            tipo_pedido="entrada", fornecedor=forncedor
+        )
     except Exception as e:
         flash(f"Erro ao buscar pedido: {str(e)}", "danger")
         return redirect(url_for("pedido"))
-
-    forncedor = Fornecedor.buscar_tudo(order_by="fornecedor_nome")
-    produtos = Produto.buscar_tudo(order_by="produto_nome")
-    itens = Item_pedido_entrada.buscar_por_pedido_entrada(pedido_id)
-    # Se o método for POST ele continuará a execução da atualização validando os dados que serão atualizados #
-    if request.method == "POST":
-        dados = get_pedido_entrada_form()
-        atualizar = Pedido_entrada(**dados)
-        erros = atualizar.validar_pedido_entrada()
-
-        try:
-            if erros:
-                for erro in erros:
-                    flash(erro, "danger")
-                return render_template(
-                    "editar_pedido.html", pedido=dados, pedido_id=pedido_id,
-                     produtos=produtos, itens=itens,
-                    tipo_pedido="entrada", fornecedor=[]
-                )
-
-            atualizar.atualizar_pedido_entrada(pedido_id)
-            
-            # -------- Atualizar itens --------
-            ids = request.form.getlist("item_pedido_entrada_id")
-            produto_ids = request.form.getlist("item_pedido_entrada_produto")  # confira o name= no HTML do select
-            lotes = request.form.getlist("item_pedido_entrada_lote")
-            quantidades = request.form.getlist("item_pedido_entrada_quantidade")
-            valores = request.form.getlist("item_pedido_entrada_valor_unitario")
-            validades = request.form.getlist("item_pedido_entrada_validade")
-
-            for i in range(len(produto_ids)):
-                if not produto_ids[i]:
-                    continue
-
-                produto_id_convertido = int(produto_ids[i])
-                nome_produto = Produto.buscar_nome_produto(produto_id_convertido)
-
-                item = Item_pedido_entrada(
-                    item_pedido_entrada_nome=nome_produto,
-                    item_pedido_entrada_quantidade=quantidades[i],
-                    item_pedido_entrada_lote=lotes[i],
-                    item_pedido_entrada_valor_unitario=valores[i] if i < len(valores) else None,
-                    item_pedido_entrada_validade=validades[i] if i < len(validades) else None,
-                    pedido_entrada_pedido_entrada_id=pedido_id,
-                    produto_produto_id=produto_id_convertido
-                )
-
-                item_id = ids[i] if i < len(ids) else ""
-                if item_id:
-                    item.item_pedido_entrada_id = int(item_id)
-                    item.atualizar_item_pedido_entrada(item.item_pedido_entrada_id)
-                else:
-                    item.gravar_item_pedido_entrada(pedido_id)
-
-            flash("Dados atualizados com sucesso.", "success")
-            return redirect(url_for("atualizar_pedido_entrada", pedido_id=pedido_id))
-
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            flash(f"Erro ao atualizar dados: {str(e)}", "danger")
-            return render_template(
-                "editar_pedido.html", pedido=dados, pedido_id=pedido_id,
-                 produtos=produtos, itens=itens,
-                tipo_pedido="entrada", fornecedor=[]
-            )
-
-    return render_template(
-        "editar_pedido.html", pedido=dados_pedido, pedido_id=pedido_id,
-         produtos=produtos, itens=itens,
-        tipo_pedido="entrada", fornecedor=forncedor
-    )
 
 
 #============ Renderizando a tela para editar o pedido de saida =========#
@@ -1251,43 +1244,25 @@ def atualizar_pedido_saida(pedido_id):
 @app.route("/pedido/excluir/saida/<int:pedido_id>")
 def excluir_pedido_saida(pedido_id):
     try:
-        # 1. Buscar e deletar os itens do pedido de saída primeiro (FK)
-        itens = Item_pedido_saida.buscar_por_pedido(pedido_id)
-        for item in itens:
-            Item_pedido_saida.deletar(item["item_pedido_saida_id"])
-
-        # 2. Deletar o pedido de saída em si
-        Pedido_saida.deletar(pedido_id)
-
-        flash("Pedido de saída excluído com sucesso.", "success")
-        return redirect(url_for("pedidos_cadastrados"))
+        Pedido_saida.excluir_com_estoque(pedido_id)
+        flash("Pedido de saída excluído e estoque devolvido com sucesso.", "success")
     except ValueError as e:
-        flash(str(e), "erro")
-        return redirect(url_for("pedidos_cadastrados"))
+        flash(str(e), "danger")
     except Exception as e:
         flash(f"Erro ao excluir pedido de saída: {e}", "danger")
-        return redirect(url_for("pedidos_cadastrados"))
+    return redirect(url_for("pedidos_cadastrados"))
 
 
 @app.route("/pedido/excluir/entrada/<int:pedido_id>")
 def excluir_pedido_entrada(pedido_id):
     try:
-        # 1. Buscar e deletar os itens do pedido de entrada primeiro (FK)
-        itens = Item_pedido_entrada.buscar_por_pedido_entrada(pedido_id)
-        for item in itens:
-            Item_pedido_entrada.deletar(item["item_pedido_entrada_id"])
-
-        # 2. Deletar o pedido de entrada em si
-        Pedido_entrada.deletar(pedido_id)
-
-        flash("Pedido de entrada excluído com sucesso.", "success")
-        return redirect(url_for("pedidos_cadastrados"))
+        Pedido_entrada.excluir_com_estoque(pedido_id)
+        flash("Pedido de entrada excluído e estoque ajustado com sucesso.", "success")
     except ValueError as e:
-        flash(str(e), "erro")
-        return redirect(url_for("pedidos_cadastrados"))
+        flash(str(e), "danger")
     except Exception as e:
         flash(f"Erro ao excluir pedido de entrada: {e}", "danger")
-        return redirect(url_for("pedidos_cadastrados"))
+    return redirect(url_for("pedidos_cadastrados"))
 
 
 # SALVANDO AS ENTRADAS DE PEDIDOS, SE FOR ENTRADA EXECUTARÁ UM E SE FOR SAÍDA EXECUTARÁ OUTRO #
@@ -1393,13 +1368,12 @@ def pedido_salvar():
                 item.gravar_item_pedido_entrada(numero)
 
             flash("Entrada cadastrada.", "success")
-            return redirect(url_for("pedido"))
+            return redirect(url_for("pedidos_cadastrados"))
 
         except Exception as e:
             flash(f"Erro ao cadastrar entrada: {e}", "danger")
             print(e)
-            return render_template("pedido.html", fornecedor=fornecedor, produtos=produtos, animal=animal)
-
+            return redirect(url_for('pedido'))
     else:
         animal = Animal.contar_animal()
         saida = Pedido_saida(**dados_saida)
@@ -1478,7 +1452,7 @@ def pedido_salvar():
                 item.gravar_item_pedido_saida(numero_saida)
 
             flash("Saída cadastrada.", "success")
-            return redirect(url_for("pedido"))
+            return redirect(url_for("pedidos_cadastrados"))
 
         except Exception as e:
             flash(f"Erro ao cadastrar saída: {e}", "danger")
@@ -1517,71 +1491,88 @@ def gerenciar_perfil_atualizar(usuario_id):
 
     #Tenta achar o usuario pelo id, caso não for encontrado mostra a tela inicial#
     try:
-        dados_usuario = GerenciamentoPerfil.buscar_usuario_por_id(usuario_id)
+        try:
+            dados_usuario = GerenciamentoPerfil.buscar_usuario_por_id(usuario_id)
 
-        if dados_usuario.get("imagem_blob"):
-            dados_usuario["imagem_base64"] = base64.b64encode(
-                dados_usuario["imagem_blob"]
-            ).decode("utf-8")
+            if dados_usuario.get("imagem_blob"):
+                dados_usuario["imagem_base64"] = base64.b64encode(
+                    dados_usuario["imagem_blob"]
+                ).decode("utf-8")
 
-        if not dados_usuario:
-            flash("Usuario não encontrdo", "danger")
-            return redirect(url_for("novo_usuario"))
-        
+            if not dados_usuario:
+                flash("Usuario não encontrdo", "danger")
+                return redirect(url_for("novo_usuario"))
+            
 
-        return render_template("gerenciamento_perfil.html", usuario=dados_usuario)
+            return render_template("gerenciamento_perfil.html", usuario=dados_usuario)
+        except ValueError as e:
+            flash(str(e), "danger")
+            return redirect(url_for("funcionarios"))
     except ValueError as e:
-        flash(e, "danger")
+        flash(str(e), "danger")
         return render_template("tela_inicial.html")
 
 
 # ======= Rota para executar realmente a atualização do gerenciamento de perfil ====== #
-@app.route("/gerenciar_perfil/salvar", methods=["GET", "POST"])
+@app.route("/gerenciar_perfil/salvar", methods=["POST"])
 def gerenciar_perfil_salvar():
+    usuario_logado = session.get("usuario_id")
+    if not usuario_logado:
+        flash("Faça login novamente.", "warning")
+        return redirect(url_for("novo_login"))
+
+    # Garante que só o administrador altera perfis
+    if session.get("usuario_cargo") != "adm": 
+        flash("Sem permissão.", "danger")
+        return redirect(url_for("inicial"))
+
     dados = get_gerenciar_perfil_form()
+    id_alvo = to_int(dados["usuario_id"])
+    if not id_alvo:
+        flash("Usuário inválido.", "danger")
+        return redirect(url_for("inicial"))
+
     atualizar = GerenciamentoPerfil(**dados)
     erros = atualizar.validar_perfil(app.secret_key)
 
-    usuario_id = dados.get("usuario_id") or session.get("usuario_id")
-    dados_usuario = GerenciamentoPerfil.buscar_por_id(usuario_id) if usuario_id else None
-
-    if not dados_usuario:
-        session.clear()
-        flash("Usuário não encontrado. Faça login novamente.", "warning")
-        return redirect(url_for("novo_login"))  
-
     try:
         if erros:
-            flash(erros, "danger")
-            return render_template("gerenciamento_perfil.html", login=dados, usuario=dados_usuario)
+            for erro in erros:
+                flash(erro, "danger")
+            return redirect(url_for("gerenciar_perfil_atualizar", usuario_id=id_alvo))
 
-        atualizar.atualizar_usuario(usuario_id)
+        atualizar.atualizar_usuario(id_alvo)
+
+        # só atualiza o nome da sessão se o admin editou a si mesmo
+        if id_alvo == usuario_logado:
+            session["usuario_nome"] = atualizar.usuario_nome
+            session["usuario_cargo"] = atualizar.usuario_cargo
+
         flash("Dados atualizados.", "success")
-
-        dados_usuario["imagem_base64"] = (
-            base64.b64encode(dados_usuario["imagem_blob"]).decode("utf-8")
-            if dados_usuario.get("imagem_blob") else None
-        )
-        return render_template("gerenciamento_perfil.html", login=dados, usuario=dados_usuario)
+        return redirect(url_for("gerenciar_perfil_atualizar", usuario_id=id_alvo))
 
     except Exception as e:
         flash(f"Erro ao atualizar dados: {str(e)}", "danger")
-        return render_template("gerenciamento_perfil.html", login=dados, usuario=dados_usuario)
+        return redirect(url_for("gerenciar_perfil_atualizar", usuario_id=id_alvo))
 
 
 # ====== Rota que exclui o usuario cadastrado no sistema, se der errado leva para o gerenciamento de perfil ======#
 @app.route("/gerenciar_perfil/excluir/<int:usuario_id>", methods=["POST"])
 def excluir_usuario(usuario_id):
+    if session.get("usuario_cargo") != "adm":
+        flash("Sem permissão.", "danger")
+        return redirect(url_for("inicial"))
     try:
         Usuario.safe_delete(usuario_id)
-        session.clear()  
+        if usuario_id == session.get("usuario_id"):
+            session.clear()
+            flash("Sua conta foi excluída.", "success")
+            return redirect(url_for("novo_login"))
         flash("Usuário excluído com sucesso!", "success")
-        return redirect(url_for("novo_login"))  
-            
+        return redirect(url_for("funcionarios"))
     except ValueError as e:
-        flash(str(e), "danger") 
+        flash(str(e), "danger")
         return redirect(url_for("gerenciar_perfil_atualizar", usuario_id=usuario_id))
-        
     except Exception as e:
         flash(f"Erro ao excluir Usuario: {e}", "danger")
         return redirect(url_for("gerenciar_perfil_atualizar", usuario_id=usuario_id))
@@ -1727,6 +1718,51 @@ def relatorio():
     )
 
 
+# ====== Rota que informa se o sensor RFID (MFRC522) leu uma tag nova ====== #
+# Sem "depois_de": devolve só o id da última leitura (referência inicial da página).
+# Com "depois_de": devolve a leitura mais nova que esse id, e o produto ligado à tag.
+@app.route("/api/rfid/ultima")
+def api_rfid_ultima():
+    if not session.get("usuario_id"): # só usuário logado consulta
+        return jsonify({"sucesso": False, "erro": "Não autenticado"}), 401
+
+    depois_de = request.args.get("depois_de", type=int)
+
+    try:
+        if depois_de is None: # primeira chamada da página
+            return jsonify({"sucesso": True, "nova": False, "ultimo_id": Dados_sensor.ultimo_id_rfid()})
+
+        leitura = Dados_sensor.buscar_rfid_depois_de(depois_de)
+
+        if not leitura: # nenhuma tag nova
+            return jsonify({"sucesso": True, "nova": False, "ultimo_id": depois_de})
+
+        uid = leitura["dados_sensor_rfid_uid"]
+        produto = Produto.buscar_por_rfid(uid) # produto ligado a essa tag (ou None)
+
+        resposta = {
+            "sucesso": True,
+            "nova": True,
+            "ultimo_id": leitura["dados_sensor_id"],
+            "uid": uid,
+            "encontrado": produto is not None,
+            "produto": None
+        }
+
+        if produto:
+            resposta["produto"] = {
+                "id": produto["produto_id"],
+                "nome": produto["produto_nome"],
+                "categoria": produto["produto_categoria"],
+                "estoque": int(produto["estoque_quantidade"] or 0)
+            }
+
+        return jsonify(resposta)
+
+    except Exception as e:
+        return jsonify({"sucesso": False, "erro": str(e)}), 500
+
+
 #====== Rotas para mostrar as notificações Noficicacoes ========#
 @app.route("/api/notificacoes")
 def api_notificacoes():
@@ -1844,4 +1880,4 @@ def atualizar_senha():
 
 # ====== Executar codigo ======#
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(host="0.0.0.0", debug=True)

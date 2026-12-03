@@ -1,6 +1,9 @@
 from models.usuario import Usuario
+from core.securite import gerar_hash_senha
 
-caminho_imagem = "static/imagens/medicamento.jpg"
+senha_hash = gerar_hash_senha("senha_do_admin")
+
+caminho_imagem = "static/imagens/usuario_padrao.png"
 
 with open(caminho_imagem, "rb") as arquivo:
     imagem_blob = arquivo.read()

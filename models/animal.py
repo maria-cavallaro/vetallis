@@ -35,12 +35,12 @@ class Animal(Crud_base):
             Manipular.validar_not_caracter(self.animal_raca, "raca"),# verifica se os dados estão aceitando caractere especial
             Manipular.validar_min_caracter(self.animal_raca, "raca"),# verifica se os dados estão aceitando menos que 3 caracteres
             Manipular.validar_vazio(self.animal_identificacao, "identificacao"), # verifica se os dados estão vazio
-            Manipular.validar_not_caracter(self.animal_identificacao, "identificacao"),# verifica se os dados estão aceitando caractere especial
             Manipular.validar_vazio(self.animal_idade, "idade"), # verifica se os dados estão vazio
-            Manipular.validar_numero(self.animal_idade, "idade"), # verifica se os dados estão com número
+            Manipular.validar_numero_positivo(self.animal_idade, "idade"), #verifica se o numero tem valor positivo, maior que zero
             Manipular.validar_vazio(self.animal_observacao, "observacao"), # verifica se os dados estão vazio
             Manipular.validar_vazio(self.animal_peso, "peso"), # verifica se os dados estão vazio
             Manipular.validar_numero(self.animal_peso, "peso"), # verifica se os dados estão com número
+            Manipular.validar_numero_positivo(self.animal_peso, "peso"), #verifica se o numero tem valor positivo, maior que zero
         ]
 
         return [ erro for erro in erros if erro] # Retorna  os erros 
@@ -136,4 +136,21 @@ class Animal(Crud_base):
         for i in animal:
             animais = animais + 1
         return animais
+
+    @classmethod #analisa os dados cadastrados, com o banco
+    def has_related_records(cls, id):
+        conexao = Database.connect() #conectando com o banco
+        cursor = conexao.cursor()
+        try:
+            queries = [
+                "SELECT COUNT(*) FROM pedido_saida WHERE animal_animal_id = %s",
+            ]
+            total = 0
+            for sql in queries:
+                cursor.execute(sql, (id,))
+                total += cursor.fetchone()[0] #verifica se tem relação com outras tabelas, não pode ter
+            return total > 0
+        finally:
+            cursor.close()
+            conexao.close()
 

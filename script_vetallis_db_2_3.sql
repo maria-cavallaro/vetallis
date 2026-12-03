@@ -30,10 +30,10 @@ CREATE TABLE IF NOT EXISTS `animal` (
   `animal_identificacao` VARCHAR(45) NOT NULL,
   `animal_idade` VARCHAR(45) NOT NULL,
   `animal_peso` VARCHAR(45) NOT NULL,
-  `animal_observacao` VARCHAR(100) NOT NULL,
+  `animal_observacao` VARCHAR(1000) NOT NULL,
   PRIMARY KEY (`animal_id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 5
+AUTO_INCREMENT = 8
 DEFAULT CHARACTER SET = utf8mb3;
 
 SHOW WARNINGS;
@@ -44,7 +44,7 @@ SHOW WARNINGS;
 CREATE TABLE IF NOT EXISTS `sensor` (
   `sensor_id` INT NOT NULL AUTO_INCREMENT,
   `sensor_nome` VARCHAR(50) NOT NULL,
-  `sensor_descricao` VARCHAR(150) NOT NULL,
+  `sensor_descricao` VARCHAR(1000) NOT NULL,
   `sensor_n_serie` VARCHAR(50) NOT NULL,
   `sensor_modelo` VARCHAR(50) NOT NULL,
   `sensor_voltagem` VARCHAR(30) NOT NULL,
@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS `sensor` (
   `imagem_blob` LONGBLOB NULL DEFAULT NULL,
   PRIMARY KEY (`sensor_id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 13
+AUTO_INCREMENT = 15
 DEFAULT CHARACTER SET = utf8mb3;
 
 SHOW WARNINGS;
@@ -65,11 +65,12 @@ SHOW WARNINGS;
 -- -----------------------------------------------------
 CREATE TABLE IF NOT EXISTS `dados_sensor` (
   `dados_sensor_id` INT NOT NULL AUTO_INCREMENT,
-  `dados_sensor_temperatura` DECIMAL(5,2) NOT NULL,
-  `dados_sensor_umidade` DECIMAL(5,2) NOT NULL,
-  `dados_sensor_luminosidade` DECIMAL(10,2) NOT NULL,
+  `dados_sensor_temperatura` VARCHAR(100) NULL DEFAULT NULL,
+  `dados_sensor_umidade` DECIMAL(5,2) NULL DEFAULT NULL,
+  `dados_sensor_luminosidade` DECIMAL(10,2) NULL DEFAULT NULL,
   `dados_sensor_data_time` DATETIME NOT NULL,
   `sensor_sensor_id` INT NOT NULL,
+  `dados_sensor_rfid_uid` VARCHAR(1000) NULL DEFAULT NULL,
   PRIMARY KEY (`dados_sensor_id`),
   INDEX `fk_dados_sensor_sensor1` (`sensor_sensor_id` ASC) VISIBLE,
   CONSTRAINT `fk_dados_sensor_sensor1`
@@ -85,7 +86,7 @@ SHOW WARNINGS;
 -- -----------------------------------------------------
 CREATE TABLE IF NOT EXISTS `usuario` (
   `usuario_id` INT NOT NULL AUTO_INCREMENT,
-  `usuario_senha` VARCHAR(15) NOT NULL,
+  `usuario_senha` VARCHAR(255) NOT NULL,
   `usuario_email` VARCHAR(255) NOT NULL,
   `usuario_nome` VARCHAR(100) NOT NULL,
   `usuario_cpf` VARCHAR(11) NOT NULL,
@@ -95,7 +96,7 @@ CREATE TABLE IF NOT EXISTS `usuario` (
   `imagem_blob` LONGBLOB NULL DEFAULT NULL,
   PRIMARY KEY (`usuario_id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 8
+AUTO_INCREMENT = 13
 DEFAULT CHARACTER SET = utf8mb3;
 
 SHOW WARNINGS;
@@ -106,8 +107,9 @@ SHOW WARNINGS;
 CREATE TABLE IF NOT EXISTS `produto` (
   `produto_id` INT NOT NULL AUTO_INCREMENT,
   `produto_nome` VARCHAR(100) NOT NULL,
-  `produto_descricao` VARCHAR(100) NULL DEFAULT NULL,
+  `produto_descricao` VARCHAR(1000) NULL DEFAULT NULL,
   `produto_categoria` VARCHAR(20) NOT NULL,
+  `produto_rfid_uid` VARCHAR(50) UNIQUE,
   `usuario_usuario_id` INT NOT NULL,
   `produto_imagem` VARCHAR(255) NULL DEFAULT NULL,
   `imagem_tipo` VARCHAR(100) NULL DEFAULT NULL,
@@ -118,7 +120,7 @@ CREATE TABLE IF NOT EXISTS `produto` (
     FOREIGN KEY (`usuario_usuario_id`)
     REFERENCES `usuario` (`usuario_id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 24
+AUTO_INCREMENT = 30
 DEFAULT CHARACTER SET = utf8mb3;
 
 SHOW WARNINGS;
@@ -138,7 +140,7 @@ CREATE TABLE IF NOT EXISTS `estoque` (
     FOREIGN KEY (`produto_produto_id` , `produto_usuario_usuario_id`)
     REFERENCES `produto` (`produto_id` , `usuario_usuario_id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 10
+AUTO_INCREMENT = 16
 DEFAULT CHARACTER SET = utf8mb3;
 
 SHOW WARNINGS;
@@ -152,10 +154,10 @@ CREATE TABLE IF NOT EXISTS `fornecedor` (
   `fornecedor_cnpj` VARCHAR(14) NOT NULL,
   `fornecedor_endereco` VARCHAR(100) NOT NULL,
   `fornecedor_pedido_minimo` FLOAT NOT NULL,
-  `fornecedor_tipo_produtos` VARCHAR(45) NOT NULL,
+  `fornecedor_tipo_produtos` VARCHAR(100) NOT NULL,
   PRIMARY KEY (`fornecedor_id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 7
+AUTO_INCREMENT = 10
 DEFAULT CHARACTER SET = utf8mb3;
 
 SHOW WARNINGS;
@@ -175,7 +177,7 @@ CREATE TABLE IF NOT EXISTS `pedido_entrada` (
     FOREIGN KEY (`fornecedor_fornecedor_id`)
     REFERENCES `fornecedor` (`fornecedor_id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 16
+AUTO_INCREMENT = 23
 DEFAULT CHARACTER SET = utf8mb3;
 
 SHOW WARNINGS;
@@ -202,7 +204,7 @@ CREATE TABLE IF NOT EXISTS `item_pedido_entrada` (
     FOREIGN KEY (`produto_produto_id`)
     REFERENCES `produto` (`produto_id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 16
+AUTO_INCREMENT = 22
 DEFAULT CHARACTER SET = utf8mb3;
 
 SHOW WARNINGS;
@@ -222,7 +224,7 @@ CREATE TABLE IF NOT EXISTS `pedido_saida` (
     FOREIGN KEY (`animal_animal_id`)
     REFERENCES `animal` (`animal_id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 14
+AUTO_INCREMENT = 17
 DEFAULT CHARACTER SET = utf8mb3;
 
 SHOW WARNINGS;
@@ -247,7 +249,7 @@ CREATE TABLE IF NOT EXISTS `item_pedido_saida` (
     FOREIGN KEY (`pedido_saida_pedido_saida_id`)
     REFERENCES `pedido_saida` (`pedido_saida_id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 13
+AUTO_INCREMENT = 16
 DEFAULT CHARACTER SET = utf8mb3;
 
 SHOW WARNINGS;
@@ -278,6 +280,7 @@ CREATE TABLE IF NOT EXISTS `notificacao` (
   `notificacao_descricao` VARCHAR(150) NOT NULL,
   PRIMARY KEY (`notificacao_id`))
 ENGINE = InnoDB
+AUTO_INCREMENT = 10
 DEFAULT CHARACTER SET = utf8mb3;
 
 SHOW WARNINGS;
@@ -290,26 +293,11 @@ CREATE TABLE IF NOT EXISTS `recuperar` (
   `recuperar_codigo` VARCHAR(100) NOT NULL,
   PRIMARY KEY (`recuperar_id`))
 ENGINE = InnoDB
+AUTO_INCREMENT = 15
 DEFAULT CHARACTER SET = utf8mb3;
+
+SHOW WARNINGS;
 
 SET SQL_MODE=@OLD_SQL_MODE;
 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS;
 SET UNIQUE_CHECKS=@OLD_UNIQUE_CHECKS;
-
--- ----------------------------------------------------
--- Table 'push_token' 
--- ----------------------------------------------------
-CREATE TABLE IF NOT EXISTS `push_token` (
-  `push_token_id` INT NOT NULL AUTO_INCREMENT,
-  `push_token_valor` VARCHAR(255) NOT NULL,
-  `push_token_criado_em` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `usuario_usuario_id` INT NOT NULL,
-  PRIMARY KEY (`push_token_id`),
-  UNIQUE INDEX `uq_push_token_valor` (`push_token_valor` ASC) VISIBLE,
-  INDEX `fk_push_token_usuario1` (`usuario_usuario_id` ASC) VISIBLE,
-  CONSTRAINT `fk_push_token_usuario1`
-    FOREIGN KEY (`usuario_usuario_id`)
-    REFERENCES `usuario` (`usuario_id`)
-    ON DELETE CASCADE)
-ENGINE = InnoDB
-DEFAULT CHARACTER SET = utf8mb3;

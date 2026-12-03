@@ -64,14 +64,67 @@ class Pedido_saida(Crud_base):
         return "Pedido atualizado com sucesso!"
     
     @classmethod
-    def buscar_todos_pedidos_saida(cls, order_by="pedido_saida_nome"): # Caso queria listar todos os pedidos essa função listará ordenando com o order by
-        pedido_saida  = cls.buscar_tudo(order_by)
+    def buscar_todos_pedidos_saida(cls, order_by="pedido_saida_nome"):
+        colunas_permitidas = ["pedido_saida_nome", "pedido_saida_data", "pedido_entrada_status"]
+        if order_by not in colunas_permitidas:
+            order_by = "pedido_saida_nome"
 
-        if not pedido_saida:
+        conexao = Database.connect()
+        cursor = conexao.cursor()
+        try:
+            sql = f"""
+                SELECT ps.*, a.animal_identificacao
+                FROM pedido_saida ps
+                LEFT JOIN animal a
+                    ON a.animal_id = ps.animal_animal_id
+                ORDER BY ps.{order_by}
+            """
+            cursor.execute(sql)
+            colunas = [desc[0] for desc in cursor.description]
+            linhas = cursor.fetchall()
+            resultado = [dict(zip(colunas, linha)) for linha in linhas]
+        finally:
+            cursor.close()
+            conexao.close()
+
+        if not resultado:
             raise ValueError("Pedido não encontrado!")
 
-        return pedido_saida
-    
+        return resultado
+
+
+    @classmethod
+    def excluir_com_estoque(cls, pedido_id):
+        conexao = Database.connect()
+        cursor = conexao.cursor(dictionary=True)
+        try:
+            cursor.execute("""
+            SELECT produto_produto_id, item_pedido_saida_quantidade
+            FROM item_pedido_saida
+            WHERE pedido_saida_pedido_saida_id = %s
+            """, (pedido_id,))
+            itens = cursor.fetchall()
+
+            for item in itens:
+                qtd = int(item["item_pedido_saida_quantidade"] or 0)
+                if qtd <= 0:
+                    continue
+                cursor.execute("""
+                UPDATE estoque
+                SET estoque_quantidade = estoque_quantidade + %s
+                WHERE produto_produto_id = %s
+                """, (qtd, item["produto_produto_id"]))
+
+            cursor.execute("DELETE FROM item_pedido_saida WHERE pedido_saida_pedido_saida_id = %s", (pedido_id,))
+            cursor.execute("DELETE FROM pedido_saida WHERE pedido_saida_id = %s", (pedido_id,))
+            conexao.commit()
+        except Exception:
+            conexao.rollback()
+            raise
+        finally:
+            cursor.close()
+            conexao.close()
+
 from core.crud_base import Crud_base
 from core.manipular import Manipular 
 
@@ -92,7 +145,7 @@ class Item_pedido_saida(Crud_base):
     def validar_item_pedido_saida(self):
         erros = [
             Manipular.validar_vazio(self.item_pedido_saida_nome, "nome"),
-            Manipular.validar_numero_negativo(self.item_pedido_saida_quantidade, "quantidade"),
+            Manipular.validar_numero_positivo(self.item_pedido_saida_quantidade, "quantidade"),
             Manipular.validar_vazio(self.item_pedido_saida_quantidade, "quantidade"),
             Manipular.validar_vazio(self.item_pedido_saida_lote, "lote"),       
         ]          
@@ -234,3 +287,4 @@ class Item_pedido_saida(Crud_base):
         finally:
             cursor.close()
             conexao.close()
+

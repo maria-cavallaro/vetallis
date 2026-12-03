@@ -1,6 +1,7 @@
 from core.crud_base import Crud_base #importação
 from core.manipular import Manipular #importação
 import base64 #importação
+from core.conectar import Database
 
 class Sensor(Crud_base):
     tabela = "sensor" #nome da tabela
@@ -27,9 +28,11 @@ class Sensor(Crud_base):
             Manipular.validar_vazio(self.sensor_n_serie, "Numero de serie"), #campo não pode ser vazio
             Manipular.validar_vazio(self.sensor_modelo, "Modelo"), #campo não pode ser vazio
             Manipular.validar_vazio(self.sensor_voltagem, "voltagem"), #campo não pode ser vazio
+            Manipular.validar_numero_negativo(self.sensor_voltagem, "voltagem"), #campo não pode ter número negativo
             Manipular.validar_vazio(self.sensor_tipo_conexao, "Tipo conexão"), #campo não pode ser vazio
             Manipular.validar_vazio(self.sensor_localizacao, "Localização"), #campo não pode ser vazio
-            Manipular.validar_numero(self.sensor_n_serie, "Numero de serie") #o campo nuemro de serie precisa tem numero
+            Manipular.validar_max_letra(self.sensor_nome, "nome"), #campo não pode ter um valor alto de caracteres
+        #o campo nuemro de serie precisa tem numero
         ]  #chamando as validações que serão usadas nessa tela, elas veem do manipular.py   
             
         return [ erro for erro in erros if erro] #retorna o erro
@@ -58,6 +61,10 @@ class Sensor(Crud_base):
         if not sensor:
             raise ValueError("Sensor não encontrado") #se o sensor não for encontrado, ele retorna a mensagem 
 
+        if self.imagem_blob is None:
+            self.sensor_imagem = sensor.get("sensor_imagem")
+            self.imagem_tipo = sensor.get("imagem_tipo")
+            self.imagem_blob = sensor.get("imagem_blob")
         self.atualizar(id) #atualiza sensor se encontrar
         return "Sensor atualizado com sucesso!" #mensagem de retorno se encontrar
 
@@ -84,7 +91,7 @@ class Sensor(Crud_base):
         sensores = cls.buscar_tudo(order_by) #busca todos os sensores
 
         if not sensores:
-            raise ValueError("Sensor não encontrato")
+            raise ValueError("Sensor não encontrado!")
         
         for sensor in sensores: #percorre cada sensor e prepara imagem 
             sensor["imagem_base64"] = None 
@@ -104,3 +111,4 @@ class Sensor(Crud_base):
         for i in sensor: #conta os sensores para exibi-los na tela de relatório
             sensores = sensores + 1
         return sensores
+
